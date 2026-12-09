@@ -19,8 +19,6 @@ use xcore::ScalarValue;
 pub enum DemotionTarget {
     /// A header of the Stream itself.
     StreamHeader,
-    /// Metadata carried beside the Stream, not inside it.
-    StreamMetadata,
     /// Inside the payload. This one rewrites content, so under ADR-0013 it
     /// produces a new Stream rather than editing the one in hand.
     PayloadElement,
