@@ -64,13 +64,18 @@ pub struct PayloadDemotion {
     pub path: CompiledPath,
 }
 
+/// What an artifact writes a demoted value onto.
 pub trait ArtifactTarget {
+    /// Write `value` onto `target` at `path`.
+    ///
+    /// # Errors
+    /// The artifact could not write the value there.
     fn write_value(
         &mut self,
         target: DemotionTarget,
         path: &Path,
         value: &ScalarValue,
-    ) -> Result<(), String>;
+    ) -> Result<(), ContractError>;
 }
 
 /// Write each demoted value into the payload being rewritten; a context key
@@ -94,11 +99,16 @@ pub fn apply_to_structure(
     Ok(())
 }
 
+/// Write each demoted value onto the surface its demotion names, through
+/// `target`; a context key the Message does not hold writes nothing.
+///
+/// # Errors
+/// The artifact could not write a value.
 pub fn apply_to_artifact(
     context: &MessageContext,
     target: &mut dyn ArtifactTarget,
     demotions: &[Demotion],
-) -> Result<(), String> {
+) -> Result<(), ContractError> {
     for demotion in demotions {
         if let Some(value) = context.get(&demotion.context_key) {
             target.write_value(demotion.target, &demotion.target_path, value)?;
@@ -122,7 +132,7 @@ mod tests {
             target: DemotionTarget,
             path: &Path,
             _value: &ScalarValue,
-        ) -> Result<(), String> {
+        ) -> Result<(), ContractError> {
             self.written.push((target, path.expression.clone()));
             Ok(())
         }
@@ -148,7 +158,8 @@ mod tests {
             demotion("trace.id", DemotionTarget::TransportProperty),
         ];
 
-        apply_to_artifact(&context, &mut recorder, &demotions).expect("write");
+        apply_to_artifact(&context, &mut recorder, &demotions)
+            .expect("the recorder should take every value");
 
         assert_eq!(recorder.written.len(), 2);
         assert_eq!(recorder.written[0].0, DemotionTarget::StreamHeader);
@@ -164,7 +175,7 @@ mod tests {
             &mut recorder,
             &[demotion("absent", DemotionTarget::Envelope)],
         )
-        .expect("write");
+        .expect("a missing key should write nothing, and fail nothing");
 
         assert_eq!(recorder.written, [] as [(DemotionTarget, String); 0]);
     }
@@ -223,11 +234,15 @@ mod tests {
         assert!(
             demotion("order", DemotionTarget::StreamHeader)
                 .compile(&engine)
-                .expect("not the payload's")
+                .expect("a demotion outside the payload should compile to nothing")
                 .is_none()
         );
         let demotions: Vec<PayloadDemotion> = ["status", "absent"]
-            .map(|key| into_payload(key).compile(&engine).expect("compiles"))
+            .map(|key| {
+                into_payload(key)
+                    .compile(&engine)
+                    .expect("a key-value path should compile")
+            })
             .into_iter()
             .flatten()
             .collect();
@@ -240,10 +255,14 @@ mod tests {
         );
         let mut rewriting = Rewriting::of(&source, xcore::StreamId::new(2));
 
-        apply_to_structure(&context, &mut rewriting, &demotions).expect("writes");
+        apply_to_structure(&context, &mut rewriting, &demotions)
+            .expect("the status should be written into the payload");
 
-        let written = rewriting.finish().expect("finishes");
-        assert_eq!(written.load().expect("held"), b"order=A-1;status=closed");
+        let written = rewriting.finish().expect("the rewrite should finish");
+        assert_eq!(
+            written.load().expect("the new Stream should be held"),
+            b"order=A-1;status=closed"
+        );
         assert!(
             Demotion {
                 target_path: Path::new("xpath", "/order"),
