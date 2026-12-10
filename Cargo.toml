@@ -26,3 +26,4 @@ xcore = { workspace = true }
 stream = { workspace = true }
 
 [lints]
+workspace = true
